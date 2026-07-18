@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OFTS AUTO · ETHUSDT 訂單流自動分析</title>
+<style>
+  :root{
+    --bg:#0B111E; --panel:#131B2C; --panel2:#0F1626; --border:#223050;
+    --text:#E8EEF9; --muted:#8194B8; --dim:#5A6B8C;
+    --amber:#F0B24C; --long:#34C79A; --short:#E8586A;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{background:var(--bg); color:var(--text); font-family:'Noto Sans TC','PingFang TC',system-ui,sans-serif; padding-bottom:40px;}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
+  header{padding:14px 16px 10px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:flex-end;}
+  .title{font-size:18px; font-weight:800; letter-spacing:2px;}
+  .subtitle{font-size:11px; color:var(--dim); margin-top:2px;}
+  .price{font-size:24px; font-weight:800; text-align:right;}
+  .status{font-size:11px; text-align:right; color:var(--dim);}
+  .status.on{color:var(--long);}
+  .status.off{color:var(--short);}
+  main{max-width:640px; margin:0 auto; padding:14px;}
+  .card{background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:13px; margin-bottom:12px;}
+  .label{font-size:11px; color:var(--muted); letter-spacing:1px; margin-bottom:8px;}
+  .banner{border-radius:10px; padding:12px 14px; margin-bottom:12px; font-weight:800; font-size:14px; display:none;}
+  .banner.long{display:block; background:rgba(52,199,154,.12); border:1px solid var(--long); color:var(--long);}
+  .banner.short{display:block; background:rgba(232,88,106,.12); border:1px solid var(--short); color:var(--short);}
+  .grid{display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;}
+  .stat{background:var(--panel2); border-radius:8px; padding:8px 10px;}
+  .stat .k{font-size:10px; color:var(--muted);}
+  .stat .v{font-size:15px; font-weight:700; margin-top:2px;}
+  .zone{display:flex; justify-content:space-between; align-items:center; padding:9px 4px; border-bottom:1px solid var(--border); font-size:13px;}
+  .zone:last-child{border-bottom:none;}
+  .zone .band{color:var(--muted);}
+  .zone.inz{background:rgba(240,178,76,.08); border-radius:6px; padding-left:8px; padding-right:8px;}
+  .zone.inz .band{color:var(--amber); font-weight:800;}
+  .tag{font-size:10px; font-weight:800; padding:1px 7px; border-radius:4px;}
+  .tag.d{color:var(--long); background:rgba(52,199,154,.12);}
+  .tag.s{color:var(--short); background:rgba(232,88,106,.12);}
+  .sig{padding:9px 4px; border-bottom:1px solid var(--border); font-size:13px;}
+  .sig:last-child{border-bottom:none;}
+  .sig .t{color:var(--dim); font-size:11px;}
+  .sig.valid{border-left:3px solid var(--amber); padding-left:9px;}
+  canvas{width:100%; height:110px; display:block;}
+  #kchart{height:340px;}
+  .row{display:flex; gap:8px; align-items:center;}
+  button{background:var(--panel2); color:var(--muted); border:1px solid var(--border); border-radius:8px; padding:8px 12px; font-size:12px; cursor:pointer; font-family:inherit;}
+  button.on{color:#0B111E; background:var(--amber); font-weight:800;}
+  .err{background:#3A1220; border:1px solid var(--short); color:var(--short); border-radius:10px; padding:12px; font-size:13px; margin-bottom:12px; display:none; line-height:1.6;}
+  .foot{font-size:11px; color:var(--dim); text-align:center; margin-top:16px; line-height:1.6;}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="title">OFTS <span style="color:var(--amber)">AUTO</span></div>
+    <div class="subtitle" id="subtitle">ETHUSDT · 自動區域 + 訊號偵測</div>
+    <div class="row" style="margin-top:6px;">
+      <button id="symETH" class="on">ETH</button>
+      <button id="symBTC">BTC</button>
+    </div>
+  </div>
+  <div>
+    <div class="price mono" id="price">—</div>
+    <div class="status" id="status">連線中…</div>
+  </div>
+</header>
+
+<main>
+  <div class="err" id="err"></div>
+  <div class="banner" id="banner"></div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+      <div class="label" style="margin:0;">即時 K 線（金色橫帶＝自動區域）</div>
+      <div class="row">
+        <button id="tf1m" class="on">1分</button>
+        <button id="tf15m">15分</button>
+        <button id="tf1h">1時</button>
+      </div>
+    </div>
+    <canvas id="kchart" height="240"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+      <div class="label" style="margin:0;">即時指標（近 90 分鐘）</div>
+      <div class="row">
+        <button id="notifBtn">開啟通知</button>
+        <button id="sensBtn">靈敏度：標準</button>
+      </div>
+    </div>
+    <div class="grid mono">
+      <div class="stat"><div class="k">1 分鐘 Delta</div><div class="v" id="delta1">—</div></div>
+      <div class="stat"><div class="k">CVD（90m）</div><div class="v" id="cvd">—</div></div>
+      <div class="stat"><div class="k">距 12h 低 / 高</div><div class="v" id="hl12" style="font-size:12px;">—</div></div>
+    </div>
+    <canvas id="chart" height="110"></canvas>
+    <div style="font-size:10px; color:var(--dim);">白線＝價格 · 黃線＝CVD（同圖不同刻度，看形狀背離用）</div>
+  </div>
+
+  <div class="card">
+    <div class="label">自動生成區域（30 天 + 前週 Volume Profile）</div>
+    <div id="zones" style="min-height:40px;"></div>
+  </div>
+
+  <div class="card">
+    <div class="label">訊號紀錄（金框＝區內有效，其餘僅供參考）</div>
+    <div id="signals"><div style="color:var(--dim); font-size:13px; padding:8px 0;">等待偵測中…訊號條件嚴格，可能數小時才觸發一次。可切「靈敏度：測試」驗證系統會動。</div></div>
+  </div>
+
+  <div class="foot">
+    偵測邏輯：A 吸收（大 Delta 但價格不動）· B CVD 背離 · C 掃 12h 高低後回收<br>
+    區內觸發才算有效訊號 → 去開 Footprint 人工確認再進場。本工具不下單、不構成投資建議。
+  </div>
+</main>
+
+<script>
+// ================= 狀態 =================
+const S = {
+  symbol: 'ETHUSDT',
+  tf: '1m', kl: {},   // 15m / 1h K 線快取
+  price: 0, zones: [], buckets: [], // {t, o, h, l, c, buy, sell}
+  cvdBase: 0, ws: null, wsAlive: false,
+  cooldown: {}, // key: type+dir -> ts
+  sens: 'std', // std | test
+  low12: 0, high12: 0,
+  signals: [],
+};
+const $ = id => document.getElementById(id);
+const fmt = (n, d=1) => (n>=0?'+':'') + n.toFixed(d);
+const P = {  // 參數（標準 / 測試模式）
+  std:  { lookback:90, absPct:0.90, absMove:0.0005, sweepWin:30, cooldownMin:30 },
+  test: { lookback:15, absPct:0.60, absMove:0.0020, sweepWin:60, cooldownMin:3 },
+};
+const par = () => P[S.sens];
+
+// ================= 初始化 =================
+async function init(){
+  try{
+    const sym=S.symbol;
+    const [k1h, k1m] = await Promise.all([
+      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=720`).then(r=>r.json()),
+      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1m&limit=120`).then(r=>r.json()),
+    ]);
+    buildZones(k1h);
+    update12h(k1h);
+    // 用 1m K 線預熱 buckets：欄位[9]=主動買量
+    S.buckets = k1m.map(k => ({
+      t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4],
+      buy:+k[9], sell:(+k[5])-(+k[9]),
+    }));
+    S.price = S.buckets[S.buckets.length-1].c;
+    connectWS();
+    if(!S.timersOn){
+      S.timersOn=true;
+      setInterval(detect, 15000);   // 每 15 秒跑一次偵測
+      setInterval(refresh12h, 5*60*1000);
+    }
+    render();
+  }catch(e){
+    $('err').style.display='block';
+    $('err').innerHTML = '⚠️ 無法連到 Binance API。<br>如果你在 Claude 預覽視窗看到這個訊息是正常的（預覽環境擋外部連線）——把這個檔案存成 index.html 直接用瀏覽器開啟，或部署到 GitHub Pages 就能運作。';
+    $('status').textContent='離線';
+    $('status').className='status off';
+  }
+}
+
+async function refresh12h(){
+  try{
+    const k = await fetch(`https://api.binance.com/api/v3/klines?symbol=${S.symbol}&interval=1h&limit=13`).then(r=>r.json());
+    update12h(k);
+  }catch(e){}
+}
+function update12h(k1h){
+  const last12 = k1h.slice(-13, -1); // 12 根已完成
+  S.low12 = Math.min(...last12.map(k=>+k[3]));
+  S.high12 = Math.max(...last12.map(k=>+k[2]));
+}
+
+// ================= 區域自動生成 =================
+function profile(klines){
+  const lo = Math.min(...klines.map(k=>+k[3]));
+  const hi = Math.max(...klines.map(k=>+k[2]));
+  const N=120, w=(hi-lo)/N, bins=new Array(N).fill(0);
+  for(const k of klines){
+    const l=+k[3], h=+k[2], v=+k[5];
+    let a=Math.max(0, Math.floor((l-lo)/w)), b=Math.min(N-1, Math.floor((h-lo)/w));
+    const per=v/(b-a+1);
+    for(let i=a;i<=b;i++) bins[i]+=per;
+  }
+  const total=bins.reduce((s,x)=>s+x,0);
+  let poc=bins.indexOf(Math.max(...bins));
+  // 70% 價值區
+  let sum=bins[poc], a=poc, b=poc;
+  while(sum < total*0.7 && (a>0 || b<N-1)){
+    const up=b<N-1?bins[b+1]:-1, dn=a>0?bins[a-1]:-1;
+    if(up>=dn){b++; sum+=bins[b];} else {a--; sum+=bins[a];}
+  }
+  const px=i=>lo+w*(i+0.5);
+  return { poc:px(poc), vah:px(b), val:px(a) };
+}
+
+function buildZones(k1h){
+  const p30 = profile(k1h);
+  // 前一完整週（UTC 週一起算）
+  const now=new Date(); const day=(now.getUTCDay()+6)%7;
+  const mon=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-day);
+  const wStart=mon-7*864e5, wEnd=mon;
+  const wk = k1h.filter(k=>+k[0]>=wStart && +k[0]<wEnd);
+  const zones=[
+    {label:'30天 POC', p:p30.poc}, {label:'30天 VAH', p:p30.vah}, {label:'30天 VAL', p:p30.val},
+  ];
+  if(wk.length>10){
+    const pw=profile(wk);
+    zones.push(
+      {label:'前週 POC', p:pw.poc}, {label:'前週 VAH', p:pw.vah}, {label:'前週 VAL', p:pw.val},
+      {label:'前週 高', p:Math.max(...wk.map(k=>+k[2]))},
+      {label:'前週 低', p:Math.min(...wk.map(k=>+k[3]))},
+    );
+  }
+  S.zones = zones.map(z=>({...z, lo:z.p*0.998, hi:z.p*1.002}));
+}
+
+// ================= WebSocket =================
+function connectWS(){
+  try{ if(S.ws){ S.ws.onclose=null; S.ws.close(); } }catch(e){}
+  const sym=S.symbol;
+  const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@aggTrade`);
+  S.ws = ws;
+  ws.onopen = ()=>{ S.wsAlive=true; setStatus(); };
+  ws.onclose = ()=>{ if(S.ws!==ws) return; S.wsAlive=false; setStatus(); setTimeout(connectWS, 3000); };
+  ws.onerror = ()=>{ try{ws.close();}catch(e){} };
+  ws.onmessage = ev=>{
+    if(S.ws!==ws) return;
+    const d=JSON.parse(ev.data);
+    const price=+d.p, qty=+d.q, sellAgg=d.m; // m=true 買方是掛單 → 主動賣
+    S.price=price;
+    const min=Math.floor(d.T/60000)*60000;
+    let b=S.buckets[S.buckets.length-1];
+    if(!b || b.t!==min){
+      b={t:min,o:price,h:price,l:price,c:price,buy:0,sell:0};
+      S.buckets.push(b);
+      if(S.buckets.length>240) S.buckets.shift();
+    }
+    b.c=price; b.h=Math.max(b.h,price); b.l=Math.min(b.l,price);
+    if(sellAgg) b.sell+=qty; else b.buy+=qty;
+  };
+}
+function setStatus(){
+  $('status').textContent = S.wsAlive ? '● 即時連線中' : '斷線，重連中…';
+  $('status').className = 'status ' + (S.wsAlive?'on':'off');
+}
+
+// ================= 偵測 =================
+function inZone(price){
+  return S.zones.find(z=>price>=z.lo && price<=z.hi) || null;
+}
+
+function detect(){
+  const p=par(), n=S.buckets.length;
+  if(n < p.lookback+2) return;
+  const win=S.buckets.slice(-p.lookback-1,-1); // 已完成的近 N 根
+  const last=win[win.length-1];
+  const price=S.price;
+  const zone=inZone(price);
+
+  // CVD 序列
+  let cvd=0; const cvdArr=win.map(b=>cvd+=(b.buy-b.sell));
+
+  // --- A 吸收 ---
+  const deltas=win.map(b=>Math.abs(b.buy-b.sell)).sort((a,b)=>a-b);
+  const p90=deltas[Math.floor(deltas.length*p.absPct)];
+  const lastDelta=last.buy-last.sell;
+  const move=Math.abs(last.c-last.o)/last.o;
+  if(Math.abs(lastDelta)>=p90 && p90>0 && move<p.absMove){
+    fire('A', lastDelta<0?'long':'short',
+      `吸收：1分鐘Delta ${fmt(lastDelta,0)} 但價格只動 ${(move*100).toFixed(3)}%`, zone, price);
+  }
+
+  // --- B CVD 背離 ---
+  const lows=win.map(b=>b.l), highs=win.map(b=>b.h);
+  const minI=lows.indexOf(Math.min(...lows)), maxI=highs.indexOf(Math.max(...highs));
+  const lastI=win.length-1;
+  if(minI===lastI){ // 剛創新低
+    const prevMin=Math.min(...lows.slice(0,lastI));
+    const prevMinI=lows.slice(0,lastI).indexOf(prevMin);
+    if(last.l<prevMin && cvdArr[lastI]>cvdArr[prevMinI])
+      fire('B','long',`價創 ${p.lookback}m 新低但 CVD 未創低（多方背離）`, zone, price);
+  }
+  if(maxI===lastI){
+    const prevMax=Math.max(...highs.slice(0,lastI));
+    const prevMaxI=highs.slice(0,lastI).indexOf(prevMax);
+    if(last.h>prevMax && cvdArr[lastI]<cvdArr[prevMaxI])
+      fire('B','short',`價創 ${p.lookback}m 新高但 CVD 未創高（空方背離）`, zone, price);
+  }
+
+  // --- C 掃單回收 ---
+  const recent=S.buckets.slice(-p.sweepWin);
+  if(S.low12>0){
+    const swept=recent.some(b=>b.l<S.low12);
+    if(swept && price>S.low12*1.0005)
+      fire('C','long',`掃破 12h 低 ${S.low12.toFixed(1)} 後收回（多）`, zone, price);
+    const sweptH=recent.some(b=>b.h>S.high12);
+    if(sweptH && price<S.high12*0.9995)
+      fire('C','short',`掃破 12h 高 ${S.high12.toFixed(1)} 後收回（空）`, zone, price);
+  }
+
+  render();
+}
+
+function fire(type, dir, desc, zone, price){
+  const key=type+dir, now=Date.now();
+  if(S.cooldown[key] && now-S.cooldown[key] < par().cooldownMin*60000) return;
+  S.cooldown[key]=now;
+  const valid=!!zone;
+  const sig={type,dir,desc,price,zone:zone?zone.label:null,valid,ts:now};
+  S.signals.unshift(sig);
+  if(S.signals.length>40) S.signals.pop();
+
+  if(valid){
+    const b=$('banner');
+    b.className='banner '+dir;
+    b.textContent=`⚡ ${type} 訊號（${dir==='long'?'做多':'做空'}候選）@ ${price.toFixed(1)} · 區域：${sig.zone} → 開 Footprint 確認`;
+    beep();
+    if(Notification.permission==='granted')
+      new Notification(`OFTS 有效訊號 · ${S.symbol}`, {body:`${type} ${dir==='long'?'多':'空'} @ ${price.toFixed(1)} · ${sig.zone}`});
+    setTimeout(()=>{ b.className='banner'; }, 120000);
+  }
+}
+
+function beep(){
+  try{
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value=880; g.gain.value=0.15;
+    o.start(); o.stop(ctx.currentTime+0.25);
+  }catch(e){}
+}
+
+// ================= 即時 K 線 =================
+async function loadKl(tf){
+  try{
+    const k = await fetch(`https://api.binance.com/api/v3/klines?symbol=${S.symbol}&interval=${tf}&limit=72`).then(r=>r.json());
+    S.kl[tf] = k.map(x=>({t:+x[0], o:+x[1], h:+x[2], l:+x[3], c:+x[4]}));
+  }catch(e){}
+}
+setInterval(()=>{ if(S.tf!=='1m') loadKl(S.tf); }, 60000);
+
+function drawK(){
+  const c=$('kchart'); if(!c) return;
+  const ctx=c.getContext('2d');
+  const W=c.width=c.offsetWidth*2, H=c.height=680;
+  ctx.clearRect(0,0,W,H);
+
+  let ks;
+  if(S.tf==='1m'){
+    ks = S.buckets.slice(-48);
+  }else{
+    ks = (S.kl[S.tf]||[]).slice(-48);
+    if(ks.length && S.price){ // 最後一根用現價即時更新
+      const last={...ks[ks.length-1]};
+      last.c=S.price; last.h=Math.max(last.h,S.price); last.l=Math.min(last.l,S.price);
+      ks[ks.length-1]=last;
+    }
+  }
+  if(!ks || ks.length<2){
+    ctx.fillStyle='#5A6B8C'; ctx.font='28px sans-serif';
+    ctx.fillText('載入中…', 20, 60);
+    return;
+  }
+
+  let mn=Math.min(...ks.map(k=>k.l)), mx=Math.max(...ks.map(k=>k.h));
+  const pad=(mx-mn)*0.07||1; mn-=pad; mx+=pad;
+  const axisW=110; // 右側價格軸
+  const y=p=>H-((p-mn)/(mx-mn))*H;
+  const cw=(W-axisW)/ks.length;
+
+  // 水平刻度線 + 價格標籤
+  ctx.font='22px ui-monospace,monospace';
+  for(let i=1;i<=4;i++){
+    const p=mn+(mx-mn)*i/5, py=y(p);
+    ctx.strokeStyle='rgba(34,48,80,0.6)'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(0,py); ctx.lineTo(W-axisW,py); ctx.stroke();
+    ctx.fillStyle='#5A6B8C';
+    ctx.fillText(p.toFixed(1), W-axisW+8, py+7);
+  }
+
+  // 區域橫帶
+  for(const z of S.zones){
+    if(z.hi<mn || z.lo>mx) continue;
+    const y1=y(Math.min(z.hi,mx)), y2=y(Math.max(z.lo,mn));
+    ctx.fillStyle='rgba(240,178,76,0.10)';
+    ctx.fillRect(0,y1,W-axisW,y2-y1);
+    ctx.strokeStyle='rgba(240,178,76,0.35)'; ctx.lineWidth=1;
+    ctx.strokeRect(0,y1,W-axisW,y2-y1);
+    ctx.fillStyle='rgba(240,178,76,0.85)'; ctx.font='22px sans-serif';
+    ctx.fillText(z.label, 10, y2-6);
+  }
+
+  // K 棒
+  for(let i=0;i<ks.length;i++){
+    const k=ks[i], up=k.c>=k.o;
+    const col=up?'#34C79A':'#E8586A';
+    const x=i*cw+cw/2;
+    ctx.strokeStyle=col; ctx.lineWidth=Math.max(2,cw*0.14);
+    ctx.beginPath(); ctx.moveTo(x,y(k.h)); ctx.lineTo(x,y(k.l)); ctx.stroke();
+    ctx.fillStyle=col;
+    const bt=y(Math.max(k.o,k.c)), bb=y(Math.min(k.o,k.c));
+    ctx.fillRect(i*cw+cw*0.15, bt, cw*0.7, Math.max(3,bb-bt));
+  }
+
+  // 現價線
+  if(S.price>mn && S.price<mx){
+    const py=y(S.price);
+    ctx.strokeStyle='#E8EEF9'; ctx.lineWidth=1.5; ctx.setLineDash([8,8]);
+    ctx.beginPath(); ctx.moveTo(0,py); ctx.lineTo(W-axisW,py); ctx.stroke();
+    ctx.setLineDash([]);
+    const txt=S.price.toFixed(1);
+    ctx.font='bold 24px ui-monospace,monospace';
+    const tw=ctx.measureText(txt).width;
+    ctx.fillStyle='#E8EEF9';
+    ctx.fillRect(W-axisW+2, py-17, tw+14, 34);
+    ctx.fillStyle='#0B111E';
+    ctx.fillText(txt, W-axisW+9, py+8);
+  }
+}
+
+function setTf(tf){
+  S.tf=tf;
+  ['1m','15m','1h'].forEach(t=>{ $('tf'+t).className = t===tf?'on':''; });
+  if(tf!=='1m' && !S.kl[tf]) loadKl(tf).then(drawK);
+  drawK();
+}
+$('tf1m').onclick=()=>setTf('1m');
+$('tf15m').onclick=()=>setTf('15m');
+$('tf1h').onclick=()=>setTf('1h');
+
+// ================= 畫面 =================
+function render(){
+  $('price').textContent = S.price ? S.price.toFixed(1) : '—';
+  drawK();
+
+  const n=S.buckets.length;
+  if(n>1){
+    const last=S.buckets[n-1];
+    const d=last.buy-last.sell;
+    $('delta1').textContent=fmt(d,1);
+    $('delta1').style.color = d>=0?'var(--long)':'var(--short)';
+    const win=S.buckets.slice(-90);
+    let cvd=0; const arr=win.map(b=>cvd+=(b.buy-b.sell));
+    $('cvd').textContent=fmt(cvd,0);
+    $('cvd').style.color = cvd>=0?'var(--long)':'var(--short)';
+    if(S.low12) $('hl12').textContent =
+      ((S.price-S.low12)/S.low12*100).toFixed(2)+'% / '+((S.price-S.high12)/S.high12*100).toFixed(2)+'%';
+    drawChart(win, arr);
+  }
+
+  // 區域
+  $('zones').innerHTML = S.zones
+    .map(z=>({...z, dist:Math.abs(S.price-z.p)/S.price}))
+    .sort((a,b)=>a.dist-b.dist)
+    .map(z=>{
+      const inz = S.price>=z.lo && S.price<=z.hi;
+      const side = z.p < S.price ? 'd':'s';
+      return `<div class="zone ${inz?'inz':''}">
+        <span><span class="tag ${side}">${side==='d'?'需求':'供給'}</span> ${z.label}</span>
+        <span class="band mono">${z.lo.toFixed(1)}–${z.hi.toFixed(1)}</span>
+        <span class="mono" style="color:${inz?'var(--amber)':'var(--dim)'}">${inz?'● 區內':(z.dist*100).toFixed(2)+'%'}</span>
+      </div>`;
+    }).join('');
+
+  // 訊號
+  if(S.signals.length)
+    $('signals').innerHTML=S.signals.map(s=>`
+      <div class="sig ${s.valid?'valid':''}">
+        <span style="color:${s.dir==='long'?'var(--long)':'var(--short)'}; font-weight:800;">${s.type} ${s.dir==='long'?'多':'空'}</span>
+        <span class="mono">@${s.price.toFixed(1)}</span>
+        ${s.valid?`<span style="color:var(--amber); font-weight:700;">［${s.zone}］</span>`:'<span style="color:var(--dim)">（區外·僅記錄）</span>'}
+        <div style="color:var(--muted); font-size:12px; margin-top:2px;">${s.desc}</div>
+        <div class="t">${new Date(s.ts).toLocaleTimeString('zh-TW')}</div>
+      </div>`).join('');
+}
+
+function drawChart(win, cvdArr){
+  const c=$('chart'), ctx=c.getContext('2d');
+  const W=c.width=c.offsetWidth*2, H=c.height=220;
+  ctx.clearRect(0,0,W,H);
+  const line=(arr,color)=>{
+    const mn=Math.min(...arr), mx=Math.max(...arr), rg=mx-mn||1;
+    ctx.beginPath(); ctx.strokeStyle=color; ctx.lineWidth=2;
+    arr.forEach((v,i)=>{
+      const x=i/(arr.length-1)*W, y=H-8-((v-mn)/rg)*(H-16);
+      i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+    });
+    ctx.stroke();
+  };
+  line(win.map(b=>b.c), '#E8EEF9');
+  line(cvdArr, '#F0B24C');
+}
+
+// ================= UI =================
+$('notifBtn').onclick=async()=>{
+  const r=await Notification.requestPermission();
+  $('notifBtn').textContent = r==='granted'?'通知已開啟':'通知被拒絕';
+  if(r==='granted') $('notifBtn').className='on';
+};
+function switchSymbol(sym){
+  if(S.symbol===sym) return;
+  S.symbol=sym;
+  S.zones=[]; S.buckets=[]; S.signals=[]; S.cooldown={}; S.price=0; S.low12=0; S.high12=0; S.kl={};
+  if(S.tf!=='1m') loadKl(S.tf);
+  $('symETH').className = sym==='ETHUSDT'?'on':'';
+  $('symBTC').className = sym==='BTCUSDT'?'on':'';
+  $('subtitle').textContent = sym+' · 自動區域 + 訊號偵測';
+  $('banner').className='banner';
+  $('signals').innerHTML='<div style="color:var(--dim); font-size:13px; padding:8px 0;">切換中，重新載入數據…</div>';
+  init();
+}
+$('symETH').onclick=()=>switchSymbol('ETHUSDT');
+$('symBTC').onclick=()=>switchSymbol('BTCUSDT');
+
+$('sensBtn').onclick=()=>{
+  S.sens = S.sens==='std'?'test':'std';
+  $('sensBtn').textContent = '靈敏度：'+(S.sens==='std'?'標準':'測試');
+  $('sensBtn').className = S.sens==='test'?'on':'';
+};
+
+setInterval(render, 3000);
+init();
+</script>
+</body>
+</html>
